@@ -1,1 +1,52 @@
+name: CI
 
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-site-check:
+    name: Check static site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify site files and local assets
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urlparse
+
+          entry = Path("index.html")
+          if not entry.is_file():
+              raise SystemExit("Missing index.html")
+
+          class AssetChecker(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.assets = []
+
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  value = attrs.get("src") if tag == "script" else attrs.get("href") if tag == "link" else None
+                  if value:
+                      parsed = urlparse(value)
+                      if not parsed.scheme and not parsed.netloc and not value.startswith(("#", "/")):
+                          self.assets.append(parsed.path)
+
+          checker = AssetChecker()
+          checker.feed(entry.read_text(encoding="utf-8"))
+          missing = [asset for asset in checker.assets if not Path(asset).is_file()]
+          if missing:
+              raise SystemExit("Missing local assets: " + ", ".join(missing))
+
+          print(f"Checked {entry} and {len(checker.assets)} local asset(s).")
+          PY
